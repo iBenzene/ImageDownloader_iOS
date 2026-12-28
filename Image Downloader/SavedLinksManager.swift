@@ -280,9 +280,9 @@ class SavedLinksManager: ObservableObject {
     }
     
     // Mark records as synced
-    func markAsSynced(ids: Set<UUID>) {
+    func markAsSynced(snapshot: [UUID: Date]) {
         for index in items.indices {
-            if ids.contains(items[index].id) {
+            if snapshot[items[index].id] == items[index].updatedAt {
                 items[index].isDirty = false
             }
         }

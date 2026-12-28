@@ -5,6 +5,7 @@
 //  Created by 埃苯泽 on 2026/2/7.
 //
 
+import CryptoKit
 import Foundation
 import SwiftUI
 
@@ -16,6 +17,12 @@ struct SyncRequest: Codable {
 struct SyncResponse: Codable {
     let records: [HistoryItemAPI]
     let syncedAt: String
+    var cursor: String? = nil
+}
+
+func syncCursorKey(endpoint: String, token: String) -> String {
+    let scope = SHA256.hash(data: Data("\(endpoint)\n\(token)".utf8))
+    return "syncCursor." + scope.map { String(format: "%02x", $0) }.joined()
 }
 
 // API representation of HistoryItem
@@ -80,7 +87,7 @@ class HistorySyncManager: ObservableObject {
     
     private init() {}
     
-    func sync() async {
+    @MainActor func sync() async {
         guard !isSyncing else { return }
         guard !serverUrl.isEmpty, !serverToken.isEmpty else {
             logWarn("Sync skipped: Missing backend URL or Token")
@@ -107,14 +114,13 @@ class HistorySyncManager: ObservableObject {
             return
         }
         
-        var queryItems = [URLQueryItem(name: "token", value: serverToken)]
+        let token = serverToken
+        let cursorKey = syncCursorKey(endpoint: endpoint, token: token)
+        var queryItems = [URLQueryItem(name: "token", value: token)]
         
-        let incrementalSync = UserDefaults.standard.bool(forKey: "incrementalSync")
-        if incrementalSync, let lastSynced = HistoryManager.shared.lastSyncedAt {
-            // Apply a safety buffer of 180 seconds to account for clock drift between clients
-            let bufferedDate = lastSynced.addingTimeInterval(-180)
-            let encodedDate = ISO8601DateFormatter.string(from: bufferedDate, timeZone: TimeZone(secondsFromGMT: 0)!, formatOptions: [.withInternetDateTime, .withFractionalSeconds])
-            queryItems.append(URLQueryItem(name: "since", value: encodedDate))
+        let incrementalSync = UserDefaults.standard.object(forKey: "incrementalSync") as? Bool ?? true
+        if incrementalSync, let cursor = UserDefaults.standard.string(forKey: cursorKey) {
+            queryItems.append(URLQueryItem(name: "cursor", value: cursor))
         } else if !incrementalSync {
             logDebug("Performing full history sync (Incremental sync disabled)")
         }
@@ -161,20 +167,18 @@ class HistorySyncManager: ObservableObject {
             // Process Remote Records
             let remoteRecords = syncResponse.records.map { $0.toLocalItem() }
             
-            await MainActor.run {
-                // Determine which IDs were successfully pushed
-                let pushedIds = Set(apiItems.map { $0.id })
-                HistoryManager.shared.markAsSynced(ids: pushedIds)
-                
-                // Merge remote changes
-                HistoryManager.shared.merge(remoteRecords: remoteRecords)
-                
-                // Update Last Synced Time
-                let formatter = ISO8601DateFormatter()
-                formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-                if let newSyncedAt = formatter.date(from: syncResponse.syncedAt) {
-                    HistoryManager.shared.lastSyncedAt = newSyncedAt
-                }
+            guard baseUrl == serverUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/")),
+                  token == serverToken else { return }
+
+            let pushed = Dictionary(dirtyItems.map { ($0.id, $0.updatedAt) }, uniquingKeysWith: max)
+            HistoryManager.shared.markAsSynced(snapshot: pushed)
+            HistoryManager.shared.merge(remoteRecords: remoteRecords)
+            UserDefaults.standard.set(syncResponse.cursor, forKey: cursorKey)
+
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let newSyncedAt = formatter.date(from: syncResponse.syncedAt) {
+                HistoryManager.shared.lastSyncedAt = newSyncedAt
             }
             
             if apiItems.count > 0 || remoteRecords.count > 0 {

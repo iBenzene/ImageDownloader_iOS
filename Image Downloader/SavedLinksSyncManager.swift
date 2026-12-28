@@ -16,6 +16,7 @@ struct SavedLinksSyncRequest: Codable {
 struct SavedLinksSyncResponse: Codable {
     let records: [SavedLinkItemAPI]
     let syncedAt: String
+    var cursor: String? = nil
 }
 
 // API representation of SavedLinkItem
@@ -81,7 +82,7 @@ class SavedLinksSyncManager: ObservableObject {
     
     private init() {}
     
-    func sync() async {
+    @MainActor func sync() async {
         guard !isSyncing else { return }
         guard !serverUrl.isEmpty, !serverToken.isEmpty else {
             logWarn("SavedLinks Sync skipped: Missing backend URL or Token")
@@ -106,14 +107,13 @@ class SavedLinksSyncManager: ObservableObject {
             return
         }
         
-        var queryItems = [URLQueryItem(name: "token", value: serverToken)]
+        let token = serverToken
+        let cursorKey = syncCursorKey(endpoint: endpoint, token: token)
+        var queryItems = [URLQueryItem(name: "token", value: token)]
         
-        let incrementalSync = UserDefaults.standard.bool(forKey: "incrementalSync")
-        if incrementalSync, let lastSynced = SavedLinksManager.shared.lastSyncedAt {
-            // Apply a safety buffer of 180 seconds to account for clock drift between clients
-            let bufferedDate = lastSynced.addingTimeInterval(-180)
-            let encodedDate = ISO8601DateFormatter.string(from: bufferedDate, timeZone: TimeZone(secondsFromGMT: 0)!, formatOptions: [.withInternetDateTime, .withFractionalSeconds])
-            queryItems.append(URLQueryItem(name: "since", value: encodedDate))
+        let incrementalSync = UserDefaults.standard.object(forKey: "incrementalSync") as? Bool ?? true
+        if incrementalSync, let cursor = UserDefaults.standard.string(forKey: cursorKey) {
+            queryItems.append(URLQueryItem(name: "cursor", value: cursor))
         } else if !incrementalSync {
             logDebug("Performing full SavedLinks sync (Incremental sync disabled)")
         }
@@ -157,17 +157,18 @@ class SavedLinksSyncManager: ObservableObject {
             
             let remoteRecords = syncResponse.records.map { $0.toLocalItem() }
             
-            await MainActor.run {
-                let pushedIds = Set(apiItems.map { $0.id })
-                SavedLinksManager.shared.markAsSynced(ids: pushedIds)
-                
-                SavedLinksManager.shared.merge(remoteRecords: remoteRecords)
-                
-                let formatter = ISO8601DateFormatter()
-                formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-                if let newSyncedAt = formatter.date(from: syncResponse.syncedAt) {
-                    SavedLinksManager.shared.lastSyncedAt = newSyncedAt
-                }
+            guard baseUrl == serverUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/")),
+                  token == serverToken else { return }
+
+            let pushed = Dictionary(dirtyItems.map { ($0.id, $0.updatedAt) }, uniquingKeysWith: max)
+            SavedLinksManager.shared.markAsSynced(snapshot: pushed)
+            SavedLinksManager.shared.merge(remoteRecords: remoteRecords)
+            UserDefaults.standard.set(syncResponse.cursor, forKey: cursorKey)
+
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let newSyncedAt = formatter.date(from: syncResponse.syncedAt) {
+                SavedLinksManager.shared.lastSyncedAt = newSyncedAt
             }
             
             if apiItems.count > 0 || remoteRecords.count > 0 {
