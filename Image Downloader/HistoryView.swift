@@ -11,7 +11,7 @@ import SwiftUI
 struct HistoryView: View {
     @ObservedObject private var historyManager = HistoryManager.shared
     @State private var showClearConfirmation = false
-    @State private var isSyncing = false
+    @ObservedObject private var syncManager = HistorySyncManager.shared
     
     var body: some View {
         ZStack {
@@ -30,24 +30,8 @@ struct HistoryView: View {
                 // History list
                 historyListView
             }
-            
-            if isSyncing {
-                VStack {
-                    Spacer()
-                    HStack {
-                        ProgressView()
-                            .padding(.trailing, 5)
-                        Text("同步中...")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                    .padding()
-                    .background(Material.thin)
-                    .cornerRadius(20)
-                    .padding(.bottom, 20)
-                }
-            }
         }
+        .syncProgressBanner("正在同步下载记录", progress: syncManager.progress)
         .navigationTitle("下载记录")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -140,16 +124,12 @@ struct HistoryView: View {
         }
         .task {
             // Auto sync when view appears
-            await HistorySyncManager.shared.sync()
+            await syncManager.sync()
         }
     }
     
     private func triggerSync() {
-        Task {
-            isSyncing = true
-            await HistorySyncManager.shared.sync()
-            isSyncing = false
-        }
+        Task { await syncManager.sync() }
     }
     
     // Empty State View
@@ -196,7 +176,7 @@ struct HistoryView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .refreshable {
-            await HistorySyncManager.shared.sync()
+            await syncManager.sync()
         }
     }
 }

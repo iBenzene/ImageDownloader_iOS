@@ -10,6 +10,7 @@ import SwiftUI
 // Saved Links View
 struct SavedLinksView: View {
     @ObservedObject private var savedLinksManager = SavedLinksManager.shared
+    @ObservedObject private var syncManager = SavedLinksSyncManager.shared
     @State private var showClearConfirmation = false
     
     // Batch Download State
@@ -35,7 +36,8 @@ struct SavedLinksView: View {
                 savedLinksListView
             }
         }
-        .navigationTitle("已收藏")
+        .syncProgressBanner("正在同步收藏", progress: syncManager.progress)
+        .navigationTitle("收藏")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             #if targetEnvironment(macCatalyst)
@@ -58,7 +60,7 @@ struct SavedLinksView: View {
                 if !savedLinksManager.visibleItems.isEmpty {
                     HStack(spacing: 8) {
                         Button(action: {
-                            Task { await SavedLinksSyncManager.shared.sync() }
+                            Task { await syncManager.sync() }
                         }) {
                             Image(systemName: "arrow.triangle.2.circlepath")
                                 .foregroundColor(Color("AccentColor"))
@@ -111,7 +113,7 @@ struct SavedLinksView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     if !savedLinksManager.visibleItems.isEmpty {
                         Button(action: {
-                            Task { await SavedLinksSyncManager.shared.sync() }
+                            Task { await syncManager.sync() }
                         }) {
                             Image(systemName: "arrow.triangle.2.circlepath")
                                 .foregroundColor(Color("AccentColor"))
@@ -167,7 +169,7 @@ struct SavedLinksView: View {
                     HStack(spacing: 0) {
                         if !savedLinksManager.visibleItems.isEmpty {
                             Button(action: {
-                                Task { await SavedLinksSyncManager.shared.sync() }
+                                Task { await syncManager.sync() }
                             }) {
                                 Image(systemName: "arrow.triangle.2.circlepath")
                                     .foregroundColor(Color("AccentColor"))
@@ -201,10 +203,10 @@ struct SavedLinksView: View {
             Text("确定要清空所有已收藏链接吗？此操作无法撤销。")
         }
         .task {
-            await SavedLinksSyncManager.shared.sync()
+            await syncManager.sync()
         }
         .refreshable {
-            await SavedLinksSyncManager.shared.sync()
+            await syncManager.sync()
         }
     }
     

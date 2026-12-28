@@ -83,7 +83,9 @@ class HistorySyncManager: ObservableObject {
     @AppStorage("serverUrl") private var serverUrl: String = ""
     @AppStorage("serverToken") private var serverToken: String = ""
     
-    private var isSyncing = false
+    @Published private(set) var progress: SyncProgress?
+
+    var isSyncing: Bool { progress?.isActive == true }
     
     private init() {}
     
@@ -94,8 +96,10 @@ class HistorySyncManager: ObservableObject {
             return
         }
         
-        isSyncing = true
-        defer { isSyncing = false }
+        progress = .syncing
+        defer {
+            if isSyncing { progress = nil }
+        }
         
         logDebug("Starting History Sync...")
         
@@ -186,7 +190,8 @@ class HistorySyncManager: ObservableObject {
             } else {
                 logDebug("History Sync Completed. No changes detected.")
             }
-            
+
+            progress = .completed(sent: apiItems.count, received: remoteRecords.count, at: .now)
         } catch {
             logError("Sync failed: \(error.localizedDescription)")
         }

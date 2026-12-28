@@ -138,7 +138,7 @@ enum MacSidebarItem: String, CaseIterable {
         case .home:
             return "首页"
         case .savedLinks:
-            return "已收藏"
+            return "收藏"
         case .history:
             return "下载记录"
         case .livePhotoConverter:
